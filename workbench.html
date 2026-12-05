@@ -2045,7 +2045,11 @@ function confirmLocalNewer(local, cloud) {
 // 用于三处：云端合并(mergeMonthly 自愈本地脏记录)、Excel 导入/数据维护(normRecord)、按人聚合(getPersonLevelPeople 兜底)。
 function normalizePersonName(n) {
   var s = String(n == null ? '' : n).trim();
-  if (s === '王春光/张亚娟' || s === '王春光/亚娟' || s === '张亚娟/王春光' || s === '亚娟/王春光') return '王春光';
+  if (s === '王春光/张亚娟' || s === '王春光/亚娟' || s === '张亚娟/王春光' || s === '亚娟/王春光'
+   || s === '王春光/张亚鹃' || s === '王春光/亚鹃' || s === '张亚鹃/王春光' || s === '亚鹃/王春光') return '王春光';
+  // 2026-12-05 用户确认：「张亚鹃」是「张亚娟」的误写（同一人），统一归一为「张亚娟」。
+  // 覆盖：月度Excel导入(normRecord)/数据维护保存/云端合并(mergeMonthly)/绩效聚合/用户池统计(userPoolStatsKey)。
+  if (s === '张亚鹃') return '张亚娟';
   return s;
 }
 // 2026-09-11 修复：Excel 把「2026年9月」这类写法存成日期单元格（序列号 46266），旧版 parseMonthCell
@@ -7312,6 +7316,8 @@ function normalizeUserPoolRecord(u){
   if (!u) return u;
   u.addDate = formatDateCell(u.addDate);
   u.lastTouch = formatDateCell(u.lastTouch);
+  // 走访人姓名归一（2026-12-05 用户确认「张亚鹃」=「张亚娟」）：用户池导入/表单保存共走此函数
+  if (u.leader) u.leader = normalizePersonName(String(u.leader).trim());
   if (u.visits && Array.isArray(u.visits)) {
     u.visits.forEach(function(vs){ if (vs) vs.date = formatDateCell(vs.date); });
   }
