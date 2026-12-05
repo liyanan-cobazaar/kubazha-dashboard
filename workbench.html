@@ -1462,6 +1462,25 @@ var selectedMonths = []; // 多选月份（用于总体概况），默认全部
 var currentOvTab = "dashboard"; // 总体概况当前子模块
 var currentViewMode = "all";
 var subjectiveScores = {};
+// 一次性数据清理（2026-12-05 管理员批准）：清除王春光 2026-11 测试评分遗留（主观分2键/送达1条/确认1条）。
+// 云端已于同日直接清理；本段在页面加载最早期清本机缓存，任何设备打开即自动清理，防止旧缓存同步复活。
+// 幂等：目标数据不存在时无任何写入；除这3处外不触碰任何其他数据。
+(function cleanupWcgNovTest(){
+  try {
+    var _so = {};
+    try { _so = JSON.parse(localStorage.getItem('wb_subjective_scores_v1') || '{}') || {}; } catch (e) { _so = {}; }
+    var _changed = false;
+    ['王春光_response_2026-11', '王春光_assist_2026-11'].forEach(function (k) { if (k in _so) { delete _so[k]; _changed = true; } });
+    if (_changed) localStorage.setItem('wb_subjective_scores_v1', JSON.stringify(_so));
+    ['wb_subj_ts_v1', 'wb_perf_confirm_v1'].forEach(function (_key) {
+      var _arr = [];
+      try { _arr = JSON.parse(localStorage.getItem(_key) || '[]'); } catch (e) { _arr = []; }
+      if (!Array.isArray(_arr)) return;
+      var _kept = _arr.filter(function (r) { return !(r && r.name === '王春光' && r.month === '2026-11'); });
+      if (_kept.length !== _arr.length) localStorage.setItem(_key, JSON.stringify(_kept));
+    });
+  } catch (e) {}
+})();
 // ===== 绩效确认与申诉闭环记录（云端共享，仿主观分模式：本地优先合并+409重试） =====
 var PERF_CONFIRM = []; // 每条：{month,name,role,region,leader,status(pending/confirmed/appealing/ruled),confirmTime,appeal:{items,reason,submitTime,firstReview},finalRuling,updatedAt}
 var PERF_CONFIRM_KEY = 'wb_perf_confirm_v1'; // 本地永久副本
