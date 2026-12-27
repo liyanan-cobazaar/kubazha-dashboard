@@ -4170,13 +4170,16 @@ function renderPerfCardsHtml(filtered) {
     // ===== 2026-12-27 提交机制 =====
     // 本月是否启用「显式提交」；是否已提交；已提交则锁定只读
     var _subRequired = subjSubmitRequired(perfMonth);
+    var _histLocked = !_subRequired; // 历史月份（2026-11 及以前）：一律按「已确认」锁定，不可直接改
     var _submitted = _subRequired ? isSubjSubmitted(perfMonth, p.name) : true;
-    var _locked = _subRequired && _submitted;
-    // 修改权限：admin 全可；leader 仅「待本人确认 / 申诉中」可见（已确认时按用户拍板不给区域负责人改）
+    var _locked = _subRequired ? (_submitted) : true; // 历史月份恒锁定只读
+    // 修改权限：历史月份一律仅管理员；12月+ 按状态，leader 仅「待本人确认 / 申诉中」可见（已确认只留管理员）
     var _recNow = getConfirmRec(perfMonth, p.name);
     var _stNow = _recNow ? _recNow.status : 'pending';
     var _canModify = false;
-    if (_locked) {
+    if (_histLocked) {
+      if (isAdmin()) _canModify = true; // 历史已确认月份：只给管理员留修改通道
+    } else if (_locked) {
       if (isAdmin()) _canModify = true;
       else if (isLeader()) {
         var _leadNow = (p.leader && p.leader !== 'undefined' && String(p.leader).trim() !== '') ? p.leader : leaderOfPerson(p.name);
@@ -4210,7 +4213,7 @@ function renderPerfCardsHtml(filtered) {
         if (editable && !_locked) {
           out += '<input class="score-input" type="number" min="0" max="'+parseInt(f.weight)*10+'" value="'+val+'" data-pname="'+p.name+'" data-fkey="'+f.key+'" data-prole="'+p.role+'" data-pleader="'+p.leader+'" onchange="updateScore(this.dataset.pname,this.dataset.fkey,this.value,this.dataset.prole,this.dataset.pleader)">';
         } else {
-          var tip = (isLeader() && p.name === CURRENT_USER.name) ? '由总部填写' : (editable ? '仅总部/本区域主管可填' : '');
+          var tip = _histLocked ? '已确认·锁定' : ((isLeader() && p.name === CURRENT_USER.name) ? '由总部填写' : (editable ? '仅总部/本区域主管可填' : ''));
           out += '<span class="' + (_locked ? 'subj-locked-val' : '') + '" style="' + (_locked ? '' : 'color:#999;font-size:13px') + '">'+ (val !== "" ? val : "—") +' <span class="' + (_locked ? 'subj-lock-tag' : '') + '" style="' + (_locked ? '' : 'font-size:10px') + '">（'+tip+'）</span></span>';
         }
         out += '</div>';
@@ -4256,6 +4259,14 @@ function renderPerfCardsHtml(filtered) {
           out += '</div>';
         }
       }
+    } else if (_histLocked && _canModify) {
+      // 历史已确认月份：整月锁定只读，仅管理员保留「修改评分」入口
+      var _nmJs = escConfirmJs(p.name);
+      out += '<div class="subj-draft-bar" style="background:#f0fdf4;border-color:#bbf7d0;color:#15803d">🔒 本月已确认，主观分已锁定，不可直接修改；如需调整仅管理员可走下方「修改评分」通道（需填理由并留痕）。</div>';
+      out += '<div class="subj-action-bar">';
+      out += '<button class="subj-btn subj-btn-ghost" onclick="openModifySubjScore(\'' + _nmJs + '\')">✎ 修改评分</button>';
+      out += '<span style="font-size:11px;color:#94a3b8">修改需填写理由，保存后员工需重新确认，系统全程留痕。</span>';
+      out += '</div>';
     }
 
     // 确认/申诉区（按人一次）
@@ -4271,9 +4282,9 @@ function updateScore(person, fieldKey, value, prole, pleader, evaluator) {
   var ok = evaluator ? canEditSubjSlot(p, evaluator) : canEditSubjective(p); // 双评员工按槽位鉴权
   if (!ok) { alert('无权修改该人员的主观分（仅总部或本区域主管可填）'); return; }
   // ===== 2026-12-27 锁定保护 =====
-  // 已提交（锁定）后不允许再直接改分：只能走「修改」流程（需填理由 + 员工重新确认 + 留痕）
-  if (subjSubmitRequired(perfMonth) && isSubjSubmitted(perfMonth, person)) {
-    alert('该员工的主观分已提交锁定，不能直接修改。\n如确需调整，请点「修改评分」按钮，填写修改理由后提交，员工将需要重新确认。');
+  // 已提交（锁定）或历史已确认月份不允许再直接改分：只能走「修改」流程（需填理由 + 员工重新确认 + 留痕）
+  if (!subjSubmitRequired(perfMonth) || isSubjSubmitted(perfMonth, person)) {
+    alert('该员工的主观分已确认锁定，不能直接修改。\n如确需调整，请由管理员点「修改评分」按钮，填写修改理由后提交，员工将需要重新确认。');
     updatePerformanceContent();
     return;
   }
@@ -4411,15 +4422,21 @@ function openModifySubjScore(name) {
   if (!CURRENT_USER) return;
   var p = findPersonForMonth(name);
   if (!p) { alert('未找到该人员当月绩效记录。'); return; }
-  if (!subjSubmitRequired(perfMonth) || !isSubjSubmitted(perfMonth, name)) { alert('该员工主观分未处于锁定状态，无需修改。'); return; }
+  // 历史月份（2026-11 及以前）一律视为已确认锁定；12月+ 需已提交才锁定
+  if (subjSubmitRequired(perfMonth) && !isSubjSubmitted(perfMonth, name)) { alert('该员工主观分未处于锁定状态，无需修改。'); return; }
+  var _histMonth = !subjSubmitRequired(perfMonth);
   var rec = getConfirmRec(perfMonth, name);
-  var st = rec ? rec.status : 'pending';
-  // 权限复核（与渲染时一致）
+  var st = _histMonth ? 'confirmed' : (rec ? rec.status : 'pending');
+  // 权限复核（与渲染时一致）：历史月份仅管理员
   var canModify = false;
-  if (isAdmin()) canModify = true;
-  else if (isLeader()) {
-    var lead = (p.leader && p.leader !== 'undefined' && String(p.leader).trim() !== '') ? p.leader : leaderOfPerson(p.name);
-    if (lead === CURRENT_USER.name && (st === 'pending' || st === 'appealing')) canModify = true;
+  if (_histMonth) {
+    if (isAdmin()) canModify = true;
+  } else {
+    if (isAdmin()) canModify = true;
+    else if (isLeader()) {
+      var lead = (p.leader && p.leader !== 'undefined' && String(p.leader).trim() !== '') ? p.leader : leaderOfPerson(p.name);
+      if (lead === CURRENT_USER.name && (st === 'pending' || st === 'appealing')) canModify = true;
+    }
   }
   if (!canModify) {
     alert(st === 'confirmed'
@@ -4429,7 +4446,9 @@ function openModifySubjScore(name) {
   }
   // 提示语按状态区分（用户拍板：已确认用「原则上不做修改…建议通过申诉流程」）
   var warn;
-  if (st === 'confirmed') {
+  if (_histMonth) {
+    warn = '该月份绩效已确认归档，原则上不做修改。<br>管理员若确需调整，请填写修改理由；保存后仅修正分值并永久留痕，不改变已确认状态。';
+  } else if (st === 'confirmed') {
     warn = '员工已确认绩效，原则上不做修改。有异议建议通过申诉流程完成。<br>若确需修改，修改后员工需重新确认，系统将全程留痕。';
   } else if (st === 'appealing') {
     warn = '该员工正在申诉中。修改评分后，本次申诉将作废并重新开放，员工需重新确认。';
@@ -4501,7 +4520,11 @@ function saveModifySubjScore(name) {
   if (!changes.length) { alert('没有检测到任何分值改动，无需修改。'); closeModifySubjScore(); return; }
   // 二次确认：列出改前改后
   var lines = changes.map(function(c) { return '· ' + c.field + '：' + (c.before === '' ? '空' : c.before) + ' → ' + c.after; }).join('\n');
-  if (!confirm('确认保存本次修改？\n\n' + lines + '\n\n修改理由：' + reason + '\n\n保存后：员工状态回退为「待本人确认」，3 个工作日重新起算，申诉重新开放，系统全程留痕。')) {
+  var _histSave = !subjSubmitRequired(perfMonth); // 历史已确认月份：只修正分值+留痕，不改确认状态
+  var _confirmTip = _histSave
+    ? '确认保存本次修改？\n\n' + lines + '\n\n修改理由：' + reason + '\n\n历史已确认月份仅修正分值并永久留痕，不改变已确认状态。'
+    : '确认保存本次修改？\n\n' + lines + '\n\n修改理由：' + reason + '\n\n保存后：员工状态回退为「待本人确认」，3 个工作日重新起算，申诉重新开放，系统全程留痕。';
+  if (!confirm(_confirmTip)) {
     closeModifySubjScore();
     return;
   }
@@ -4509,7 +4532,7 @@ function saveModifySubjScore(name) {
   // 1) 写新分值
   changes.forEach(function(c) { subjectiveScores[c.key] = c.after; });
   try { localStorage.setItem(SUBJECTIVE_STORAGE_KEY, JSON.stringify(subjectiveScores)); } catch (e) {}
-  // 2) 留痕 + 状态回退
+  // 2) 留痕 + 状态回退（历史月份只留痕，不动已确认状态）
   var rec = ensureConfirmRec(p);
   var beforeSnap = snapshotScoreOf(perfMonth, name, p.role);
   if (!rec.history) rec.history = [];
@@ -4522,26 +4545,32 @@ function saveModifySubjScore(name) {
     originalLeader: _modifyTarget.leader,
     before: beforeSnap, after: null
   });
-  if (wasAppealing) {
-    rec.history.push({ type: 'appeal_voided_by_modify', time: nowConfirmStr(), by: CURRENT_USER.name,
-      note: '因主管分被修改，本次申诉自动作废，员工可重新发起申诉',
-      appeal: rec.appeal || null });
-    rec.appeal = null;
+  if (!_histSave) {
+    if (wasAppealing) {
+      rec.history.push({ type: 'appeal_voided_by_modify', time: nowConfirmStr(), by: CURRENT_USER.name,
+        note: '因主管分被修改，本次申诉自动作废，员工可重新发起申诉',
+        appeal: rec.appeal || null });
+      rec.appeal = null;
+    }
+    rec.finalRuling = rec.finalRuling || null; // 已裁决情形由管理员先撤销裁决再改，这里不动既有裁决
+    rec.confirmTime = null;
+    rec.autoConfirmed = null;
+    rec.status = 'pending';
+    rec.updatedAt = now;
+    // 3) 送达刷新 → 3 个工作日重算
+    try { renewSubjTs(perfMonth, name, p.role); } catch (e) {}
+  } else {
+    rec.updatedAt = now;
   }
-  rec.finalRuling = rec.finalRuling || null; // 已裁决情形由管理员先撤销裁决再改，这里不动既有裁决
-  rec.confirmTime = null;
-  rec.autoConfirmed = null;
-  rec.status = 'pending';
-  rec.updatedAt = now;
   saveConfirmRec(rec);
-  // 3) 送达刷新 → 3 个工作日重算
-  try { renewSubjTs(perfMonth, name, p.role); } catch (e) {}
   closeModifySubjScore();
   try { flushModulePush('perfsubmit'); } catch (e) {}
   try { flushModulePush('subjts'); } catch (e) {}
   schedulePush();
   updatePerformanceContent();
-  alert('已保存修改。\n' + formatMonthLabel(perfMonth) + ' ' + name + ' 的状态已回退为「待本人确认」，3 个工作日重新起算，员工将需要重新确认（可重新申诉）。\n（修改前后分值、理由与操作人已留痕）');
+  alert(_histSave
+    ? '已保存修改。\n' + formatMonthLabel(perfMonth) + ' ' + name + ' 的分值已修正并永久留痕，已确认状态不变。\n（修改前后分值、理由与操作人已留痕）'
+    : '已保存修改。\n' + formatMonthLabel(perfMonth) + ' ' + name + ' 的状态已回退为「待本人确认」，3 个工作日重新起算，员工将需要重新确认（可重新申诉）。\n（修改前后分值、理由与操作人已留痕）');
 }
 
 // ===== 绩效确认与申诉闭环（2026-09-02 上线） =====
